@@ -8,7 +8,7 @@
 
   buildInitramfs = pkgs.callPackage ./initramfs.nix { };
 
-  buildKernelConfigModule = pkgs.callPackage ./kernel-config-module.nix { };
+  buildKernelConfigTypeCheck = pkgs.callPackage ./kernel-config-type-check.nix { };
   buildKernelConfig = pkgs.callPackage ./kernel-config.nix { };
   buildKernel = pkgs.callPackage ./kernel.nix { };
 

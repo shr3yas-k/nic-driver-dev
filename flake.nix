@@ -1,5 +1,5 @@
 {
-  description = "";
+  description = "My Version of the RTL8139 Driver";
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixpkgs-unstable";
@@ -24,22 +24,20 @@
 
       inherit (linuxConfigs) kernelArgs kernelConfig;
 
-      configModule = buildLib.buildKernelConfigModule {
+      kernelConfigTypeCheck = buildLib.buildKernelConfigTypeCheck {
         inherit (kernelConfig)
           structuredExtraConfig
           ;
         inherit nixpkgs;
       };
 
-      # Config file derivation
       configfile = buildLib.buildKernelConfig {
         inherit (kernelConfig)
           generateConfigFlags
           ;
-        inherit configModule kernel nixpkgs;
+        inherit kernelConfigTypeCheck kernel nixpkgs;
       };
 
-      # Kernel derivation.
       kernelDrv = buildLib.buildKernel {
         inherit (kernelArgs)
           src
@@ -48,9 +46,10 @@
           kernelPatches
           ;
 
-        inherit configModule configfile nixpkgs;
+        inherit kernelConfigTypeCheck configfile nixpkgs;
       };
 
+      #converts drv into a standard nixpkgs obj.
       linuxDev = pkgs.linuxPackagesFor kernelDrv;
       kernel = linuxDev.kernel;
 
@@ -60,7 +59,7 @@
 
       myNetworkDriver = buildCModule {
         name = "my-network-driver";
-        src = ./modules/helloworld;
+        src = ./modules/driver;
       }; 
 
       initramfs = buildLib.buildInitramfs {
@@ -90,8 +89,6 @@
               qemu
               pahole
               just
-              runQemu
-              runGdb
             ];
 
           buildInputs = [ ];

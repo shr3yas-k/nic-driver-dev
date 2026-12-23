@@ -18,10 +18,10 @@
   kernel,
   # generate-config.pl flags. see below
   generateConfigFlags,
-  configModule,
+  kernelConfigTypeCheck,
 }:
 let
-  withRust = ((configModule.structuredConfig.RUST or { }).tristate or null) == "y";
+  withRust = ((kernelConfigTypeCheck.structuredConfig.RUST or { }).tristate or null) == "y";
 in
 stdenv.mkDerivation {
   kernelArch = stdenv.hostPlatform.linuxArch;
@@ -37,7 +37,7 @@ stdenv.mkDerivation {
   inherit (generateConfigFlags) autoModules preferBuiltin ignoreConfigErrors;
   generateConfig = "${nixpkgs}/pkgs/os-specific/linux/kernel/generate-config.pl";
 
-  kernelConfig = configModule.moduleStructuredConfig.intermediateNixConfig;
+  kernelConfig = kernelConfigTypeCheck.moduleStructuredConfig.intermediateNixConfig;
   passAsFile = [ "kernelConfig" ];
 
   depsBuildBuild = [ buildPackages.stdenv.cc ];
@@ -117,5 +117,5 @@ stdenv.mkDerivation {
 
   enableParallelBuilding = true;
 
-  passthru = configModule;
+  passthru = kernelConfigTypeCheck;
 }

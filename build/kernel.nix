@@ -32,14 +32,14 @@
   # This is a hack. It is accessible as passthru in 'configfile' but it results
   # in infinite recursion. So instead we pass in 'configModule' separate from
   # 'configFile'.
-  configModule,
+  kernelConfigTypeCheck,
   modDirVersion,
   version,
   kernelPatches ? [ ],
   nixpkgs, # Nixpkgs source
 }:
 let
-  config = configModule.structuredConfig;
+  config = kernelConfigTypeCheck.structuredConfig;
 
   # Using custom checkers that work with the config module.
   #
