@@ -95,6 +95,7 @@
         in
         pkgs.mkShell {
           inherit buildInputs nativeBuildInputs;
+          #the following env variables are assigned to the respective derivation's string path.
           KERNEL = kernel.dev;
           KERNEL_VERSION = kernel.modDirVersion;
           KERNEL_IMG_DIR = kernel;

@@ -1,5 +1,6 @@
 obj-m += driver.o
-#$KERNEL here is the computed store path of the derivation kernel.dev which was defined in flake.nix and exported as an Enviroment variable.
+
+# The below env variables are exported by the nix flake.
 KDIR := $(KERNEL)/lib/modules/$(KERNEL_VERSION)/build
 
 all:
@@ -7,5 +8,4 @@ all:
 
 clean:
 	make -C $(KDIR) M=$(PWD) clean
-
 
