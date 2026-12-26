@@ -17,9 +17,11 @@ typedef struct {
 
 static const int RTL_VENDOR_ID = 0x10EC;
 static const int RTL_DEVICE_ID = 0x8139;
+static bool not_found = true;
 static void *virt_addr;
+static uint32_t io_addr = 0;
 
-static void driver(void);
+static int driver(void);
 static uint32_t readConfigReg(const peripheral_device*,uint8_t offset);
 
 static uint32_t readConfigReg(const peripheral_device* dev, uint8_t offset){
@@ -41,12 +43,11 @@ static void writeToConfigReg(const peripheral_device* dev, uint8_t offset, uint3
   return;
 }
 
-static void driver(void){
+static int driver(void){
   peripheral_device rtl;
   rtl.bus = 0; rtl.device = 0; rtl.func = 0;
 
   peripheral_device dev;
-  bool not_found = true;
 
   //common offset for device and vendor id.
   const int main_offset = 0;
@@ -76,16 +77,16 @@ static void driver(void){
 
   if (not_found){
     pr_info("RTL8139 Not Found");
-    return;
+    return -ENODEV;
   }
 
   //enable DMA for NIC.
   //upper 16 bits => status register => type is R/W1C => Read/Write-1-to-Clear.
-  uint32_t setBusMaster = ((readConfigReg(&rtl, 0x4) & 0xFFFF)| 0x0004);
+  uint32_t setBusMaster = ((readConfigReg(&rtl, 0x4) & 0xFFFF)| 0x0005);
   writeToConfigReg(&rtl, 0x4, setBusMaster);
 
   //get i/o base address from BAR0
-  uint32_t io_addr = readConfigReg(&rtl, 0x10);
+  io_addr = readConfigReg(&rtl, 0x10) & (~0x3);
 
   //software reset => disable transmitter, receiver, reinit FIFOs, reset buffer pointer.
   outb(0x10, io_addr + 0x37);
@@ -96,31 +97,38 @@ static void driver(void){
   //setup rx buffer - currently 16kb; order 2. Only 12 kb is needed so free 4th page?
   //ZONE_DMA32 - only first 4GB of RAM.
   struct page* pg_struct = alloc_pages(GFP_DMA32, BUFFER_ORDER);
-  void *virt_addr = page_address(pg_struct);
+  if (!pg_struct){return -ENOMEM;}
+  virt_addr = page_address(pg_struct);
   phys_addr_t phys_addr = virt_to_phys(virt_addr);
   outl((u32)phys_addr, io_addr+0x30);
 
   //IRQ config -> Sys ERR, TERR, TOK, RERR, ROK enabled
-  outl(0x802F,io_addr+0x3C);
-  outl(0xf | (1 << 7), io_addr + 0x44); // Bit 0 here => Accept all packets (turn off after testing?)
+  outw(0x802F,io_addr+0x3C);
+  //RCR:-
+  outl(0x080F| (1 << 7), io_addr + 0x44); // Bit 0 here => Accept all packets (turn off after testing?)
 
   //enable rx and tx.
-  outl(0x0C, io_addr+0x37);
+  outb(0x0C, io_addr+0x37);
+  return 0;
 }
 
 static int __init rtl8139_test_init(void)
 {
-  driver();
-  pr_info("RTL8139 module loaded\n");
-  return 0;
+  int ret = driver();
+  if (ret) pr_info("RTL8139 module loaded\n");
+
+  return ret;
 }
 
 static void __exit rtl8139_test_exit(void)
 {
-  pr_info("RTL8139 module unloaded.\n");
+  if (!not_found && io_addr) {
+		outb(0x00, io_addr + 0x37);
+		outw(0x0000, io_addr + 0x3C);
+	}
   free_pages((unsigned long) virt_addr, BUFFER_ORDER);
+  pr_info("RTL8139 module unloaded.\n");
 }
 
-//export driver func?
 module_init(rtl8139_test_init);
 module_exit(rtl8139_test_exit);
