@@ -3,7 +3,16 @@
 #include <linux/kernel.h>
 #include <linux/io.h>
 #include <linux/mm.h>
+#include <linux/interrupt.h>
 #define BUFFER_ORDER 2
+#define ISR_ROK (1U << 0)
+#define ISR_RER (1U << 1)
+#define ISR_TOK (1U << 2)
+#define ISR_TER (1U << 3)
+#define ISR_SERR (1U << 15)
+#define ISR_IRQ (ISR_ROK | ISR_RER | ISR_TOK | ISR_TER | ISR_SERR)
+#define TSD0 0x10U
+#define TSD_OWN (1U << 13)
 
 MODULE_LICENSE("Dual MIT/GPL");
 MODULE_AUTHOR("Shreyas Kamalapuram");
@@ -20,9 +29,12 @@ static const int RTL_DEVICE_ID = 0x8139;
 static bool not_found = true;
 static void *virt_addr;
 static uint32_t io_addr = 0;
+static uint8_t irq_line = 0;
+static uint64_t sys_seq = 0;
+static uint64_t nic_seq = 0;
 
-static int driver(void);
 static uint32_t readConfigReg(const peripheral_device*,uint8_t offset);
+static irqreturn_t irq_handler(int irq, void *dev_id);
 
 static uint32_t readConfigReg(const peripheral_device* dev, uint8_t offset){
   //00000000-bus(8)-dev(5)-func(3)-offset(8)
@@ -43,7 +55,7 @@ static void writeToConfigReg(const peripheral_device* dev, uint8_t offset, uint3
   return;
 }
 
-static int driver(void){
+__init static int init(void){
   peripheral_device rtl;
   rtl.bus = 0; rtl.device = 0; rtl.func = 0;
 
@@ -62,7 +74,7 @@ static int driver(void){
     uint16_t DID = first_dword >> 16;
 
     if (VID == RTL_VENDOR_ID && DID == RTL_DEVICE_ID){
-      pr_info("Found at %02x:%02x.%x", dev.bus, dev.device, dev.func);
+      pr_info("Found at %02x:%02x.%x\n", dev.bus, dev.device, dev.func);
       rtl.bus = dev.bus;
       rtl.device = dev.device;
       rtl.func = dev.func;
@@ -87,12 +99,14 @@ static int driver(void){
 
   //get i/o base address from BAR0
   io_addr = readConfigReg(&rtl, 0x10) & (~0x3);
+  //IRQ line
+  irq_line = readConfigReg(&rtl, 0x3C) & (0xFF);
 
   //software reset => disable transmitter, receiver, reinit FIFOs, reset buffer pointer.
   outb(0x10, io_addr + 0x37);
   while ((inb(io_addr + 0x37) & 0x10) != 0) {//add code to handle amount of retries.
   }
-  pr_info("Reset succesful.");
+  pr_info("Reset succesful.\n");
 
   //setup rx buffer - currently 16kb; order 2. Only 12 kb is needed so free 4th page?
   //ZONE_DMA32 - only first 4GB of RAM.
@@ -109,13 +123,54 @@ static int driver(void){
 
   //enable rx and tx.
   outb(0x0C, io_addr+0x37);
+
+  int ret = request_irq(irq_line, irq_handler, IRQF_SHARED, "rtl_8139", &rtl);
+  return ret;
+}
+
+static irqreturn_t irq_handler(int irq, void *dev_id){
+  uint16_t ISR= inw(io_addr + 0x3E);
+
+  uint16_t handled = ISR & ISR_IRQ;
+    if (!handled)
+        return IRQ_NONE; 
+
+    //W1C to reset bit.
+    outw(handled, io_addr + 0x3E);
+
+    if (handled & ISR_SERR) {
+      pr_err("rtl8139: PCI System Error.\n");
+    }
+    if (handled & (ISR_RER | ISR_TER)) {
+      pr_err("rtl8139: Error during Transmit/Receive.\n");
+      //report collision count?
+    }
+    if (handled & ISR_TOK) {
+      while (sys_seq < nic_seq) {
+        u32 slot = sys_seq % 4;
+        u32 tsd = inl(io_addr + TSD0 + slot * 4);
+
+        if (!(tsd & TSD_OWN)) 
+          break;
+
+        sys_seq++;
+      }
+    }
+    if (handled & ISR_ROK) {
+      //drain rx ring buffer.
+    }
+
+  return IRQ_HANDLED;
+}
+//report collision count?
+int tx_dma(){
   return 0;
 }
 
 static int __init rtl8139_test_init(void)
 {
-  int ret = driver();
-  if (ret) pr_info("RTL8139 module loaded\n");
+  int ret = init();
+  if (!ret) pr_info("RTL8139 module loaded\n");
 
   return ret;
 }
@@ -126,6 +181,8 @@ static void __exit rtl8139_test_exit(void)
 		outb(0x00, io_addr + 0x37);
 		outw(0x0000, io_addr + 0x3C);
 	}
+
+  //anything else to undo?
   free_pages((unsigned long) virt_addr, BUFFER_ORDER);
   pr_info("RTL8139 module unloaded.\n");
 }
